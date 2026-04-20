@@ -13,6 +13,7 @@ library(tidyverse)
 library(tm)
 library(qdap)
 library(textstem)
+library(RWeka)
 ```
 
 # Data Import and Cleaning
@@ -68,9 +69,24 @@ compare_them <- function(corpora1, corpora2) {
 compare_them(io_corpus_original, io_corpus)
 ```
 
-# Visualization
+Create DTM
+```{r}
+io_tokenizer <- function(x){
+  NGramTokenizer(x, Weka_control(min=1, max=2))
+}
+
+io_dtm <- DocumentTermMatrix(io_corpus, control = list(tokenize = io_tokenizer))
+
+# Version with sparse terms eliminated
+io_slim_dtm <- removeSparseTerms(io_dtm, .99)
+
+# Checking n/k ratio for slim DTM
+n <- nrow(io_slim_dtm)
+k <- ncol(io_slim_dtm)
+n / k
+```
 
 
 # Analysis
 
-# Publication
+# Visualization
