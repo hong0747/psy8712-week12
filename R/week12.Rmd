@@ -10,11 +10,14 @@ output: html_document
 setwd(dirname(rstudioapi::getActiveDocumentContext()$path))
 library(RedditExtractoR)
 library(tidyverse)
+library(tm)
+library(qdap)
+library(textstem)
 ```
 
 # Data Import and Cleaning
 
-Note: I wasn't sure what was meant by "last year of frontpage posts", I initially thought it might mean r/IOPsychology posts that made it to r/hot or r/all or r/popular or whatever is considered the frontpage these days, but probably 0 posts from r/IOPsychology has made it to the frontpage of Reddit ever. I initially sorted by top but there weren't enough posts for it to pull the top 999, since there were only 415 posts made in total, so I just pulled all of the posts made in the last year. I thought it would be better to get more data for the analyses that are to be done later.\
+Note: I wasn't sure what was meant by "last year of frontpage posts", I initially thought it might mean r/IOPsychology posts that made it to r/hot or r/all or r/popular or whatever is considered the frontpage these days, but probably 0 posts from r/IOPsychology has made it to the frontpage of Reddit ever. I initially sorted by top but there weren't enough posts for it to pull the top 999, since there were only 415 posts made in total, so I just pulled all of the posts made in the last year. I thought it would be better to get more data for the analyses that are to be done later.
 
 ```{r}
 # IO_urls <- find_thread_urls(subreddit="IOPsychology", period="year")
@@ -27,12 +30,43 @@ Note: I wasn't sure what was meant by "last year of frontpage posts", I initiall
 # 
 # week12_tbl <- tibble(upvotes = upvotes, title = title)
 ```
-\
-Save the thread content of the posts to a file\
+
+Save the thread content of the posts to a file
 ```{r}
 write.csv(week12_tbl, "../data/IO_df.csv")
 ```
 
+```{r}
+IO_df <- read_csv("../data/IO_df.csv")
+IO_df$title <- iconv(IO_df$title, from="ISO-8859-1", to="UTF-8")
+io_corpus_original <- VCorpus(VectorSource(IO_df$title))
+
+# Lemmatization
+io_corpus <- io_corpus_original %>%
+  tm_map(content_transformer(replace_abbreviation)) %>%
+  tm_map(content_transformer(replace_contraction)) %>%
+  tm_map(content_transformer(str_to_lower)) %>%
+  tm_map(removeNumbers) %>%
+  tm_map(removePunctuation) %>% # necessary to do all these steps prior to lemmatization
+  tm_map(content_transformer(lemmatize_strings)) %>%
+  tm_map(removeWords, c(stopwords("en"), "industrial", "organizational", "IO", "I-O", "I/O", "psychology", "psych", "psychologist", "psychologists")) %>% # removed references to I-O psychology
+  tm_map(stripWhitespace) %>%
+  tm_map(stemDocument, language="english")
+```
+
+Make compare function
+```{r}
+compare_them <- function(corpora1, corpora2) {
+  i <- sample(1:length(corpora1), 1)
+  row1 <- corpora1[[i]]
+  row2 <- corpora2[[i]]
+  
+  print(row1$content)
+  print(row2$content)
+}
+
+compare_them(io_corpus_original, io_corpus)
+```
 
 # Visualization
 
