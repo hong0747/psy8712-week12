@@ -14,6 +14,10 @@ library(tm)
 library(qdap)
 library(textstem)
 library(RWeka)
+library(stm)
+library(wordcloud)
+library(caret)
+library(ranger)
 ```
 
 # Data Import and Cleaning
@@ -24,7 +28,9 @@ Note: I wasn't sure what was meant by "last year of frontpage posts", I initiall
 # IO_urls <- find_thread_urls(subreddit="IOPsychology", period="year")
 # str(IO_urls)
 # 
-# IO_content <- get_thread_content(IO_urls$url) # Okay I actually got rate limited and was only able to pull content from 200 posts
+# IO_content <- get_thread_content(IO_urls$url)
+# 
+# temp_IO_content <- get_thread_content(unretrieved) # Okay I actually got rate limited and was only able to pull content from 200 posts
 # 
 # upvotes <- IO_content$threads$upvotes
 # title <- IO_content$threads$title
@@ -37,6 +43,7 @@ Save the thread content of the posts to a file
 write.csv(week12_tbl, "../data/IO_df.csv")
 ```
 
+Data prep
 ```{r}
 IO_df <- read_csv("../data/IO_df.csv")
 IO_df$title <- iconv(IO_df$title, from="ISO-8859-1", to="UTF-8")
@@ -50,7 +57,7 @@ io_corpus <- io_corpus_original %>%
   tm_map(removeNumbers) %>%
   tm_map(removePunctuation) %>% # necessary to do all these steps prior to lemmatization
   tm_map(content_transformer(lemmatize_strings)) %>%
-  tm_map(removeWords, c(stopwords("en"), "industrial", "organizational", "IO", "I-O", "I/O", "psychology", "psych", "psychologist", "psychologists")) %>% # removed references to I-O psychology
+  tm_map(removeWords, c(stopwords("en"), "industrial", "organizational", "io", "i-o", "i/o", "psychology", "psych", "psychologist", "psychologists", "riopsychology")) %>% # removed references to I-O psychology
   tm_map(stripWhitespace) %>%
   tm_map(stemDocument, language="english")
 ```
@@ -79,6 +86,8 @@ io_dtm <- DocumentTermMatrix(io_corpus, control = list(tokenize = io_tokenizer))
 
 # Version with sparse terms eliminated
 io_slim_dtm <- removeSparseTerms(io_dtm, .99)
+token_counts <- apply(io_slim_dtm, 1, sum)
+io_slim_dtm <- io_slim_dtm[token_counts > 0,]
 
 # Checking n/k ratio for slim DTM
 n <- nrow(io_slim_dtm)
@@ -86,7 +95,113 @@ k <- ncol(io_slim_dtm)
 n / k
 ```
 
-
 # Analysis
+Topic modeling
+```{r}
+dtm_stm <- readCorpus(io_slim_dtm, type="slam")
+kresult <- searchK(
+  dtm_stm$documents,
+  dtm_stm$vocab,
+  K = seq(2, 20, by = 2)
+)
+
+plot(kresult)
+
+topic_model <-stm(dtm_stm$documents, dtm_stm$vocab, 7)
+labelTopics(topic_model, n=10)
+findThoughts(topic_model, texts = io_corpus$title, n=3)
+plot(topic_model, type="summary", n=5)
+topicCorr(topic_model)
+plot(topicCorr(topic_model))
+theta <- topic_model$theta
+
+topic_labels <- c(
+  "1" = "General Information about Careers",
+  "2" = "Advice on Getting a Job",
+  "3" = "Experience Building",
+  "4" = "People Analytics",
+  "5" = "Asking for Help",
+  "6" = "Career Opportunities",
+  "7" = "Biweekly Discussion"
+)
+
+topics_tbl <- tibble(
+  doc_id = as.integer(rownames(io_slim_dtm)),
+  original = IO_df$title[token_counts > 0],
+  topic = apply(theta, 1, which.max),
+  topic_label = topic_labels[apply(theta, 1, which.max)],
+  probability = apply(theta, 1, max),
+  upvotes = IO_df$upvotes[token_counts > 0]
+)
+
+# 1. I arrived at seven topics because it seemed like a good point that balances held-out likelihood, residuals, and semantic coherence. Although I first tried with ten topics, the topics seemed to overlap too much, so I narrowed them down until they appeared distinct to me.
+# 2. I looked at the top words of each topic to see if there was a common theme, then compared them with the other topics to see what made them distinct.
+```
+
 
 # Visualization
+
+```{r}
+word_counts <- colSums(as.matrix(io_slim_dtm))
+word_names <- names(word_counts)
+wordcloud(word_names, word_counts, max.words = 50)
+
+# r/IOPsychology posts from the past year have surrounded the topics of getting career and education advice, biweekly discussions, and discussions about what people think about certain things.
+```
+
+```{r}
+set.seed(2026)
+
+token_df <- io_slim_dtm %>% as.matrix %>% as.data.frame
+token_df$upvotes <- topics_tbl$upvotes
+
+topic_df <- topics_tbl %>% select(topic, upvotes) %>% as.matrix %>% as.data.frame
+
+combined_df <- token_df %>% bind_cols(topic = topic_df$topic)
+
+holdout_indices <- createDataPartition(topics_tbl$upvotes, p = 0.75, list = FALSE)
+
+token_training_data <- token_df[holdout_indices, ]
+token_holdout_data <- token_df[-holdout_indices, ]
+
+topic_training_data <- topic_df[holdout_indices, ]
+topic_holdout_data <- topic_df[-holdout_indices, ]
+
+combined_training_data <- combined_df[holdout_indices, ]
+combined_holdout_data <- combined_df[-holdout_indices, ]
+
+tokens_model <- train(
+  upvotes ~ .,
+  data = token_training_data,
+  method = "ranger",
+  na.action = na.pass,
+  preProcess = c("nzv", "center", "scale"),
+  trControl = trainControl(
+    method = "cv",
+    number = 10,
+    verboseIter = TRUE
+  ),
+  tuneLength = 3
+)
+
+combined_model <- train(
+  upvotes ~ .,
+  data = combined_training_data,
+  method = "ranger",
+  na.action = na.pass,
+  preProcess = c("nzv", "center", "scale"),
+  trControl = trainControl(
+    method = "cv",
+    number = 10,
+    verboseIter = TRUE
+  ),
+  tuneLength = 3
+)
+
+summary(resamples(list(tokens_model, combined_model)))
+
+tokens_prediction <- predict(tokens_model, newdata = token_holdout_data)
+combined_prediction <- predict(combined_model, newdata = combined_holdout_data)
+
+# Judging from the mean R squared values, the model including topics predicts upvotes (0.08612149) better than the model using token counts alone (0.05991666). However, neither model performed very well. A limitation of this analysis is that since I was rate-limited and could only get the first 200 posts of the year, that left 215 posts from the latter half that were not included. It is likely that there are different kinds of topics that are more popular at different times of the year, such as there being a surge of SIOP-related posts around the deadline and around the time of the annual conference.
+```
