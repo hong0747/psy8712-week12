@@ -1,0 +1,42 @@
+---
+title: "PSY 8712 - Week 12"
+author: "Julia Hong"
+date: "Spring 2026"
+output: html_document
+---
+
+# Script Settings and Resources
+```{r}
+setwd(dirname(rstudioapi::getActiveDocumentContext()$path))
+library(RedditExtractoR)
+library(tidyverse)
+```
+
+# Data Import and Cleaning
+
+Note: I wasn't sure what was meant by "last year of frontpage posts", I initially thought it might mean r/IOPsychology posts that made it to r/hot or r/all or r/popular or whatever is considered the frontpage these days, but probably 0 posts from r/IOPsychology has made it to the frontpage of Reddit ever. I initially sorted by top but there weren't enough posts for it to pull the top 999, since there were only 415 posts made in total, so I just pulled all of the posts made in the last year. I thought it would be better to get more data for the analyses that are to be done later.\
+
+```{r}
+# IO_urls <- find_thread_urls(subreddit="IOPsychology", period="year")
+# str(IO_urls)
+# 
+# IO_content <- get_thread_content(IO_urls$url) # Okay I actually got rate limited and was only able to pull content from 200 posts
+# 
+# upvotes <- IO_content$threads$upvotes
+# title <- IO_content$threads$title
+# 
+# week12_tbl <- tibble(upvotes = upvotes, title = title)
+```
+\
+Save the thread content of the posts to a file\
+```{r}
+write.csv(week12_tbl, "../data/IO_df.csv")
+```
+
+
+# Visualization
+
+
+# Analysis
+
+# Publication
